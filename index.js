@@ -24,6 +24,14 @@ const repos = {
   },
 };
 
+// 실제 이름과 GitHub 아이디 매핑
+const nameToGithub = {
+  윤병현: "78-artilleryman",
+  정성호: "SeongHo5356",
+  홍준혁: "Joon9750",
+  김규태: "dasosann",
+};
+
 const PREFIX_FRONT = "! 프론트 이슈생성";
 const PREFIX_BACK = "! 백엔드 이슈생성";
 
@@ -46,27 +54,46 @@ client.on("messageCreate", async (message) => {
     .slice(repoKey === "frontend" ? PREFIX_FRONT.length : PREFIX_BACK.length)
     .trim();
 
-  // '|' 로 제목 분리, 내용은 선택사항으로 빈 문자열 가능
+  // '|' 로 제목, 담당자 분리
   const parts = text.split("|");
-  const title = parts[1] ? parts[1].trim() : parts[0].trim();
-  const body = parts[1] ? "" : "";
+  const title = parts[0] ? parts[0].trim() : "";
+  const assigneesText = parts[1] ? parts[1].trim() : "";
 
   if (!title) {
     message.reply(
-      "이슈 제목을 `|` 뒤에 입력해주세요.\n예시: `! 프론트 이슈생성 | 로그인 오류`"
+      "이슈 제목을 입력해주세요.\n예시:\n`! 프론트 이슈생성 로그인 오류`\n`! 프론트 이슈생성 로그인 오류 | 윤병현,정성호`\n`! 프론트 이슈생성 로그인 오류 | 김규태,홍준혁`"
     );
     return;
   }
 
+  // 담당자 파싱 (실제 이름 또는 GitHub 사용자명)
+  const assignees = assigneesText
+    ? assigneesText
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0)
+        .map((name) => {
+          // 실제 이름이면 GitHub 아이디로 변환, 아니면 그대로 사용
+          return nameToGithub[name] || name;
+        })
+    : [];
+
   const { owner, repo } = repos[repoKey];
 
   try {
+    const issueData = {
+      title,
+      body: "", // 현재는 빈 내용으로 설정
+    };
+
+    // 담당자가 지정된 경우 추가
+    if (assignees.length > 0) {
+      issueData.assignees = assignees;
+    }
+
     const response = await axios.post(
       `https://api.github.com/repos/${owner}/${repo}/issues`,
-      {
-        title,
-        body,
-      },
+      issueData,
       {
         headers: {
           Authorization: `token ${GITHUB_TOKEN}`,
@@ -75,14 +102,46 @@ client.on("messageCreate", async (message) => {
       }
     );
 
-    message.reply(
-      `이슈가 성공적으로 생성되었습니다! [#${response.data.number}](${response.data.html_url})`
-    );
+    let replyMessage = `이슈가 성공적으로 생성되었습니다! [#${response.data.number}](${response.data.html_url})`;
+
+    if (assignees.length > 0) {
+      // 원래 입력된 이름들과 변환된 GitHub 아이디들을 함께 표시
+      const originalNames = assigneesText
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0);
+
+      const assigneeInfo = originalNames.map((originalName, index) => {
+        const githubId = assignees[index];
+        return nameToGithub[originalName]
+          ? `${originalName}(${githubId})`
+          : githubId;
+      });
+
+      replyMessage += `\n담당자: ${assigneeInfo.join(", ")}`;
+    }
+
+    message.reply(replyMessage);
   } catch (error) {
     console.error(error.response?.data || error.message);
-    message.reply(
-      "이슈 생성 중 오류가 발생했습니다. 토큰 권한과 레포 정보가 정확한지 확인해주세요."
-    );
+
+    let errorMessage = "이슈 생성 중 오류가 발생했습니다.";
+
+    // GitHub API 에러 응답에서 담당자 관련 오류 확인
+    if (error.response?.data?.errors) {
+      const assigneeError = error.response.data.errors.find(
+        (err) => err.field === "assignees" || err.code === "invalid"
+      );
+      if (assigneeError) {
+        errorMessage +=
+          "\n담당자 이름 또는 GitHub 사용자명이 올바른지 확인해주세요.";
+        errorMessage += "\n사용 가능한 이름: 윤병현, 정성호, 홍준혁, 김규태";
+      }
+    } else {
+      errorMessage += " 토큰 권한과 레포 정보가 정확한지 확인해주세요.";
+    }
+
+    message.reply(errorMessage);
   }
 });
 
