@@ -32,8 +32,38 @@ const nameToGithub = {
   김규태: "dasosann",
 };
 
-const PREFIX_FRONT = "! 프론트 이슈생성";
-const PREFIX_BACK = "! 백엔드 이슈생성";
+const PREFIX_FRONT = "! 프론트 이슈 등록";
+const PREFIX_BACK = "! 백엔드 이슈 등록";
+
+// GitHub에서 이슈 템플릿 가져오기
+async function fetchIssueTemplate(owner, repo) {
+  try {
+    // .github/ISSUE_TEMPLATE/ 폴더에서 템플릿 파일들 조회
+    const response = await axios.get(
+      `https://api.github.com/repos/${owner}/${repo}/contents/.github/ISSUE_TEMPLATE`,
+      {
+        headers: {
+          Authorization: `Bearer ${GITHUB_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      }
+    );
+
+    // 첫 번째 템플릿 파일 선택 (여러 개가 있을 경우)
+    if (response.data && response.data.length > 0) {
+      const templateFile = response.data[0];
+
+      // 템플릿 파일 내용 가져오기
+      const contentResponse = await axios.get(templateFile.download_url);
+      return contentResponse.data;
+    }
+  } catch (error) {
+    console.log(`템플릿을 찾을 수 없습니다: ${owner}/${repo}`);
+    return null;
+  }
+  return null;
+}
 
 client.on("ready", () => {
   console.log(`Logged in as ${client.user.tag}!`);
@@ -49,19 +79,20 @@ client.on("messageCreate", async (message) => {
   else if (content.startsWith(PREFIX_BACK)) repoKey = "backend";
   else return;
 
-  // '!' + '프론트 이슈생성' 또는 '백엔드 이슈생성' 이후 파싱
+  // '!' + '프론트 이슈 등록' 또는 '백엔드 이슈 등록' 이후 파싱
   const text = content
     .slice(repoKey === "frontend" ? PREFIX_FRONT.length : PREFIX_BACK.length)
     .trim();
 
-  // '|' 로 제목, 담당자 분리
+  // '|' 로 제목, 내용, 담당자 분리
   const parts = text.split("|");
   const title = parts[0] ? parts[0].trim() : "";
-  const assigneesText = parts[1] ? parts[1].trim() : "";
+  const issueContent = parts[1] ? parts[1].trim() : "";
+  const assigneesText = parts[2] ? parts[2].trim() : "";
 
   if (!title) {
     message.reply(
-      "이슈 제목을 입력해주세요.\n예시:\n`! 프론트 이슈생성 로그인 오류`\n`! 프론트 이슈생성 로그인 오류 | 윤병현,정성호`\n`! 프론트 이슈생성 로그인 오류 | 김규태,홍준혁`"
+      "이슈 제목을 입력해주세요.\n예시:\n`! 프론트 이슈 등록 | 로그인 오류`\n`! 프론트 이슈 등록 | 로그인 오류 | 버튼 클릭이 안됩니다 | 윤병현,정성호`\n`! 백엔드 이슈 등록 | API 오류 | 응답이 느립니다 | 김규태`"
     );
     return;
   }
@@ -81,9 +112,40 @@ client.on("messageCreate", async (message) => {
   const { owner, repo } = repos[repoKey];
 
   try {
+    // GitHub에서 이슈 템플릿 가져오기
+    let template = null;
+    let body = "";
+
+    try {
+      template = await fetchIssueTemplate(owner, repo);
+    } catch (templateError) {
+      console.log("템플릿 가져오기 실패:", templateError.message);
+    }
+
+    // 이슈 본문 구성
+    if (template) {
+      // 템플릿이 있으면 템플릿 사용
+      body = template;
+      if (issueContent) {
+        // 프론트엔드의 경우 "상세 설명" 섹션에 내용 삽입
+        if (repoKey === "frontend") {
+          body = body.replace(
+            "## 📝 상세 설명\n<!-- 이슈에 대한 구체적인 설명을 작성해주세요 -->",
+            `## 📝 상세 설명\n${issueContent}`
+          );
+        } else {
+          // 백엔드는 기존 방식대로 템플릿 뒤에 추가
+          body += `\n\n## 추가 정보\n${issueContent}`;
+        }
+      }
+    } else if (issueContent) {
+      // 템플릿이 없으면 사용자 입력 내용만 사용
+      body = issueContent;
+    }
+
     const issueData = {
       title,
-      body: "", // 현재는 빈 내용으로 설정
+      body,
     };
 
     // 담당자가 지정된 경우 추가
@@ -96,8 +158,9 @@ client.on("messageCreate", async (message) => {
       issueData,
       {
         headers: {
-          Authorization: `token ${GITHUB_TOKEN}`,
-          Accept: "application/vnd.github.v3+json",
+          Authorization: `Bearer ${GITHUB_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
         },
       }
     );
@@ -119,6 +182,11 @@ client.on("messageCreate", async (message) => {
       });
 
       replyMessage += `\n담당자: ${assigneeInfo.join(", ")}`;
+    }
+
+    // 템플릿 적용 여부 표시
+    if (template) {
+      replyMessage += `\n📋 이슈 템플릿이 적용되었습니다.`;
     }
 
     message.reply(replyMessage);
