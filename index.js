@@ -85,10 +85,22 @@ client.on("messageCreate", async (message) => {
     .trim();
 
   // '|' 로 제목, 내용, 담당자 분리
-  const parts = text.split("|");
-  const title = parts[0] ? parts[0].trim() : "";
-  const issueContent = parts[1] ? parts[1].trim() : "";
-  const assigneesText = parts[2] ? parts[2].trim() : "";
+  const parts = text
+    .split("|")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const title = parts[0] || "";
+  const issueContent = parts[1] || "";
+  const assigneesText = parts[2] || "";
+
+  // 디버깅 로그
+  console.log("=== 파싱 결과 ===");
+  console.log("전체 텍스트:", text);
+  console.log("분리된 부분들:", parts);
+  console.log("제목:", title);
+  console.log("내용:", issueContent);
+  console.log("담당자:", assigneesText);
+  console.log("===============");
 
   if (!title) {
     message.reply(
@@ -129,10 +141,27 @@ client.on("messageCreate", async (message) => {
       if (issueContent) {
         // 프론트엔드의 경우 "상세 설명" 섹션에 내용 삽입
         if (repoKey === "frontend") {
-          body = body.replace(
+          // 여러 가지 패턴으로 시도해서 치환
+          const patterns = [
             "## 📝 상세 설명\n<!-- 이슈에 대한 구체적인 설명을 작성해주세요 -->",
-            `## 📝 상세 설명\n${issueContent}`
-          );
+            "## 📝 상세 설명\n<!-- 이슈에 대한 구체적인 설명을 작성해주세요-->",
+            "## 📝 상세 설명\n<!--이슈에 대한 구체적인 설명을 작성해주세요-->",
+            "## 📝 상세 설명",
+          ];
+
+          let replaced = false;
+          for (const pattern of patterns) {
+            if (body.includes(pattern)) {
+              body = body.replace(pattern, `## 📝 상세 설명\n${issueContent}`);
+              replaced = true;
+              break;
+            }
+          }
+
+          // 패턴을 찾지 못한 경우 끝에 추가
+          if (!replaced) {
+            body += `\n\n## 📝 상세 설명\n${issueContent}`;
+          }
         } else {
           // 백엔드는 기존 방식대로 템플릿 뒤에 추가
           body += `\n\n## 추가 정보\n${issueContent}`;
