@@ -1,6 +1,7 @@
 require("dotenv").config();
 const { Client, GatewayIntentBits } = require("discord.js");
 const axios = require("axios");
+const express = require("express");
 
 const client = new Client({
   intents: [
@@ -242,4 +243,21 @@ client.on("messageCreate", async (message) => {
   }
 });
 
+// Express 서버 설정 (Render 포트 바인딩용)
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.get("/", (req, res) => {
+  res.json({ status: "ok", message: "Discord Bot is running" });
+});
+
+app.get("/health", (req, res) => {
+  res.json({ status: "healthy", uptime: process.uptime() });
+});
+
+app.listen(PORT, () => {
+  console.log(`Server is running on port ${PORT}`);
+});
+
+// Discord 봇 로그인
 client.login(DISCORD_TOKEN);
